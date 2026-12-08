@@ -1,0 +1,253 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#05070d">
+  <title>Орбитальное сближение — симулятор стыковки</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="app">
+
+  <!-- 3D-вид -->
+  <canvas id="view" aria-label="3D-вид сближения двух аппаратов"></canvas>
+
+  <!-- Верхняя панель: ключевые числа всегда на виду -->
+  <header id="hud">
+    <div class="hud-grid">
+      <div class="cell"><small>Дальность до порта</small><b id="hDist">—</b></div>
+      <div class="cell"><small>Скорость</small><b id="hSpeed">—</b></div>
+      <div class="cell"><small>Запас Δv</small><b id="hFuel">—</b></div>
+      <div class="cell"><small>Время</small><b id="hTime">—</b></div>
+    </div>
+    <div class="hud-coords" id="hCoords" title="Относительные координаты аппарата в системе цели">R — V — N —</div>
+    <div class="hud-chips">
+      <span class="chip" id="chPhase">Этап</span>
+      <span class="chip" id="chCorr">Коридор</span>
+      <button class="chip chip-btn" id="chWarp" type="button" title="Ускорение времени (клавиши 1–5)">×10</button>
+      <span class="chip auto" id="chAuto" hidden>АВТОПИЛОТ</span>
+    </div>
+  </header>
+
+  <div id="alert" class="alert" hidden></div>
+
+  <!-- Кнопки камеры -->
+  <div id="tools">
+    <button class="tool" id="btnCam" type="button" title="Камера (C)"><b>🎥</b><span>Авто</span></button>
+    <button class="tool" id="btnZoomIn" type="button" aria-label="Приблизить"><b>＋</b></button>
+    <button class="tool" id="btnZoomOut" type="button" aria-label="Отдалить"><b>－</b></button>
+    <button class="tool" id="btnHelp" type="button" aria-label="Справка"><b>?</b></button>
+  </div>
+
+  <!-- Стартовая карточка -->
+  <div id="startOverlay">
+    <div class="start-card">
+      <h2 id="stTitle">Миссия</h2>
+      <p id="stDesc"></p>
+      <button class="btn primary big" id="btnStart" type="button">▶ Начать миссию</button>
+      <p class="hint">Вид можно вращать пальцем или мышью, масштаб — щипком или колесом.</p>
+    </div>
+  </div>
+
+  <div id="toast" aria-live="polite"></div>
+
+  <!-- Нижняя панель -->
+  <nav id="dock">
+    <button class="dock-btn" type="button" data-sheet="setup"><i>⚙</i><span>Параметры</span></button>
+    <button class="dock-btn" type="button" data-sheet="burn"><i>🚀</i><span>Манёвры</span></button>
+    <button class="dock-btn play" type="button" id="btnPlay"><i id="playIcon">▶</i><span id="playLabel">Пуск</span></button>
+    <button class="dock-btn" type="button" data-sheet="plan"><i>🎯</i><span>План</span></button>
+    <button class="dock-btn" type="button" data-sheet="data"><i>📊</i><span>Данные</span></button>
+  </nav>
+
+  <div id="backdrop" hidden></div>
+
+  <!-- ===== Окно: параметры ===== -->
+  <section class="sheet" id="sheet-setup" role="dialog" aria-label="Параметры миссии" hidden>
+    <div class="sheet-head"><h3>Параметры миссии</h3><button class="x" type="button" data-close aria-label="Закрыть">✕</button></div>
+    <div class="sheet-body">
+      <label class="field wide"><span>Сценарий</span><select id="selScenario"></select></label>
+      <p id="scDesc" class="hint"></p>
+
+      <h4>Орбита и начальное положение</h4>
+      <div class="grid2">
+        <label class="field"><span>Высота орбиты цели, км</span><input id="inAlt" type="number" inputmode="decimal" min="300" max="1500" step="10" value="400"></label>
+        <label class="field"><span>Начальное движение</span>
+          <select id="selDrift">
+            <option value="free">без дрейфа (замкнутая орбита)</option>
+            <option value="drift">с дрейфом (скорость 0)</option>
+          </select></label>
+        <label class="field"><span>R — по радиусу, м</span><input id="inX0" type="number" inputmode="decimal" min="-3000" max="3000" step="10" value="0"></label>
+        <label class="field"><span>V — вдоль орбиты, м</span><input id="inY0" type="number" inputmode="decimal" min="-20000" max="20000" step="100" value="-3000"></label>
+        <label class="field"><span>N — поперёк, м</span><input id="inZ0" type="number" inputmode="decimal" min="-3000" max="3000" step="10" value="0"></label>
+        <label class="field"><span>Ошибка двигателей, %</span><input id="inErr" type="number" inputmode="decimal" min="0" max="5" step="0.1" value="1"></label>
+      </div>
+
+      <h4>Ресурсы и критерии успеха</h4>
+      <div class="grid2">
+        <label class="field"><span>Бюджет Δv, м/с</span><input id="inFuel" type="number" inputmode="decimal" min="0.5" max="100" step="0.1" value="10"></label>
+        <label class="field"><span>Лимит времени, мин</span><input id="inLimit" type="number" inputmode="decimal" min="20" max="600" step="5" value="120"></label>
+        <label class="field"><span>Зона захвата порта, м</span><input id="inRcap" type="number" inputmode="decimal" min="1" max="6" step="0.5" value="3"></label>
+        <label class="field"><span>Макс. скорость контакта, м/с</span><input id="inVmax" type="number" inputmode="decimal" min="0.05" max="1" step="0.01" value="0.2"></label>
+        <label class="field"><span>Макс. угол к оси порта, °</span><input id="inAng" type="number" inputmode="decimal" min="3" max="45" step="1" value="20"></label>
+        <label class="field"><span>Зерно случайности</span>
+          <span class="inline"><input id="inSeed" type="number" inputmode="numeric" min="1" max="999999" step="1" value="12345"><button class="btn small" id="btnSeed" type="button" aria-label="Случайное зерно">🎲</button></span></label>
+      </div>
+
+      <div id="estimate" class="note">Считаю опорный план…</div>
+
+      <div class="row">
+        <button class="btn primary" id="btnApply" type="button">Применить и перезапустить</button>
+        <button class="btn" id="btnDefaults" type="button">Сбросить к сценарию</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- ===== Окно: манёвры (не закрывает 3D-вид) ===== -->
+  <section class="sheet passive" id="sheet-burn" role="dialog" aria-label="Двигатели" hidden>
+    <div class="sheet-head"><h3>Двигатели</h3><span class="badge" id="burnFuel">Δv: —</span><button class="x" type="button" data-close aria-label="Закрыть">✕</button></div>
+    <div class="sheet-body burn-body">
+      <div class="steps" id="stepChips" role="group" aria-label="Величина импульса">
+        <span class="steps-label">Импульс, м/с:</span>
+        <button type="button" class="chip-btn" data-step="0.01">0.01</button>
+        <button type="button" class="chip-btn" data-step="0.05">0.05</button>
+        <button type="button" class="chip-btn active" data-step="0.1">0.1</button>
+        <button type="button" class="chip-btn" data-step="0.5">0.5</button>
+        <button type="button" class="chip-btn" data-step="1">1</button>
+      </div>
+      <div class="pads">
+        <div class="cross">
+          <button type="button" class="thr t-up" data-dir="R+">R+<small>вверх</small></button>
+          <button type="button" class="thr t-left" data-dir="V-">V−<small>назад</small></button>
+          <button type="button" class="thr t-stop" id="btnStop">СТОП<small>v → 0</small></button>
+          <button type="button" class="thr t-right" data-dir="V+">V+<small>вперёд</small></button>
+          <button type="button" class="thr t-down" data-dir="R-">R−<small>вниз</small></button>
+        </div>
+        <div class="nbox">
+          <button type="button" class="thr" data-dir="N+">N+<small>вбок</small></button>
+          <button type="button" class="thr" data-dir="N-">N−<small>обратно</small></button>
+        </div>
+      </div>
+      <p class="hint" id="burnInfo">—</p>
+      <p class="hint desktop-only">Клавиши: W/S — R±, A/D — V±, Q/E — N±, X — стоп, Пробел — пауза, 1–5 — ускорение, C — камера.</p>
+    </div>
+  </section>
+
+  <!-- ===== Окно: план и автопилот ===== -->
+  <section class="sheet" id="sheet-plan" role="dialog" aria-label="План манёвров" hidden>
+    <div class="sheet-head"><h3>План и автопилот</h3><button class="x" type="button" data-close aria-label="Закрыть">✕</button></div>
+    <div class="sheet-body">
+      <div class="card">
+        <h4>Автопилот: серия коррекций</h4>
+        <p class="hint">Строит ступенчатый подход через точки на оси порта 1000 → 300 → 100 → 30 → 12 м, делает коррекции на каждом участке и ведёт аппарат к порту. Очки за стыковку с автопилотом ×0,6.</p>
+        <button class="btn toggle" id="btnAuto" type="button">Автопилот: выключен</button>
+        <p class="hint" id="autoStatus"></p>
+      </div>
+
+      <div class="card">
+        <h4>Расчёт перелёта (два импульса)</h4>
+        <p class="hint">Точка лежит на оси порта. 0 м — сам порт (тогда торможение отключите). Голубая линия на 3D-виде — прогноз.</p>
+        <div class="grid2">
+          <label class="field"><span>Расстояние от порта, м</span><input id="inPlanD" type="number" inputmode="decimal" min="0" max="5000" step="10" value="300"></label>
+          <label class="field"><span>Время перелёта, мин</span><input id="inPlanT" type="number" inputmode="decimal" min="1" max="60" step="1" value="12"></label>
+        </div>
+        <label class="check"><input type="checkbox" id="chkMid" checked> коррекция на середине пути</label>
+        <label class="check"><input type="checkbox" id="chkBrake" checked> торможение по прибытии</label>
+        <div id="planOut" class="note">—</div>
+        <div class="row">
+          <button class="btn primary" id="btnPlanExec" type="button">Выполнить перелёт</button>
+          <button class="btn" id="btnPlanClear" type="button">Скрыть прогноз</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <h4>Очередь манёвров</h4>
+        <ul class="list" id="queueList"></ul>
+        <button class="btn small" id="btnQueueClear" type="button">Очистить очередь</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- ===== Окно: данные ===== -->
+  <section class="sheet" id="sheet-data" role="dialog" aria-label="Данные" hidden>
+    <div class="sheet-head"><h3>Данные миссии</h3><button class="x" type="button" data-close aria-label="Закрыть">✕</button></div>
+    <div class="sheet-body">
+      <div class="card">
+        <h4>Относительные координаты (система цели)</h4>
+        <table class="kv">
+          <tr><th></th><th>Положение</th><th>Скорость</th></tr>
+          <tr><td class="cr">R — радиально</td><td id="dR">—</td><td id="dvR">—</td></tr>
+          <tr><td class="cv">V — вдоль орбиты</td><td id="dV">—</td><td id="dvV">—</td></tr>
+          <tr><td class="cn">N — поперёк</td><td id="dN">—</td><td id="dvN">—</td></tr>
+        </table>
+        <table class="kv">
+          <tr><td>Дальность до порта</td><td id="dRange">—</td></tr>
+          <tr><td>Скорость сближения</td><td id="dClose">—</td></tr>
+          <tr><td>Смещение от оси порта</td><td id="dLat">—</td></tr>
+          <tr><td>Угол к оси порта</td><td id="dAng">—</td></tr>
+        </table>
+      </div>
+
+      <div class="card">
+        <h4>Орбита аппарата (меняется после каждого импульса)</h4>
+        <table class="kv">
+          <tr><td>Разность больших полуосей</td><td id="oDa">—</td></tr>
+          <tr><td>Перигей</td><td id="oPer">—</td></tr>
+          <tr><td>Апогей</td><td id="oApo">—</td></tr>
+          <tr><td>Период обращения</td><td id="oT">—</td></tr>
+          <tr><td>Дрейф вдоль орбиты</td><td id="oDrift">—</td></tr>
+          <tr><td>Размах вне плоскости</td><td id="oN">—</td></tr>
+        </table>
+      </div>
+
+      <div class="card">
+        <h4>Критерии успеха (проверяются при касании порта)</h4>
+        <ul class="list" id="critList"></ul>
+      </div>
+
+      <div class="card">
+        <h4>Журнал импульсов</h4>
+        <ul class="list" id="burnLog"></ul>
+      </div>
+    </div>
+  </section>
+
+  <!-- ===== Окно: итог ===== -->
+  <section class="sheet center" id="sheet-result" role="dialog" aria-label="Итог миссии" hidden>
+    <div class="sheet-head"><h3 id="resTitle">Итог</h3><button class="x" type="button" data-close aria-label="Закрыть">✕</button></div>
+    <div class="sheet-body">
+      <p id="resReason" class="hint strong"></p>
+      <ul class="list" id="resChecks"></ul>
+      <div id="resScore"></div>
+      <div class="row">
+        <button class="btn primary" id="btnRetry" type="button">Повторить миссию</button>
+        <button class="btn" id="btnResSetup" type="button">Изменить параметры</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- ===== Окно: справка ===== -->
+  <section class="sheet center" id="sheet-help" role="dialog" aria-label="Справка" hidden>
+    <div class="sheet-head"><h3>Как играть</h3><button class="x" type="button" data-close aria-label="Закрыть">✕</button></div>
+    <div class="sheet-body help">
+      <p><b>Задача.</b> Подведите управляемый аппарат к оранжевому порту на «хвосте» цели и коснитесь его на малой скорости, строго по оси.</p>
+      <p><b>Оси цели.</b> <span class="cr">R</span> — вверх от Земли, <span class="cv">V</span> — вдоль орбиты, <span class="cn">N</span> — поперёк. Положение аппарата — это его относительные координаты R, V, N.</p>
+      <p><b>Физика.</b> На орбите «газ» меняет не скорость, а саму орбиту: разгон поднимает противоположную точку орбиты и аппарат начинает отставать, торможение — наоборот. Поэтому подход — это серия импульсов и коррекций.</p>
+      <ul class="bul">
+        <li><b>🚀 Манёвры</b> — импульсы Δv по осям R/V/N и СТОП. Каждый импульс выполняется с ошибкой двигателя.</li>
+        <li><b>🎯 План</b> — расчёт перелёта в точку на оси порта и автопилот (очки ×0,6).</li>
+        <li><b>📊 Данные</b> — координаты, параметры орбиты, критерии и журнал.</li>
+        <li><b>⚙ Параметры</b> — орбита, начальное положение, бюджет Δv и пороги успеха.</li>
+      </ul>
+      <p><b>Успех</b> — при заходе в зону захвата порта: скорость не больше допустимой, угол к оси порта в пределах зелёного коридора, топливо не исчерпано, нет столкновений и вы уложились во время.</p>
+      <p><b>Очки:</b> стыковка 1000 + точность до 300 + остаток Δv до 400 + время до 300, умножить на сложность. Три медали: экономия, скорость, точность. Ранги C–S.</p>
+      <p class="hint">Жёлтая пунктирная линия — прогноз траектории без новых импульсов. Ускорение времени автоматически ограничивается вблизи цели.</p>
+      <button class="btn primary big" id="btnHelpOk" type="button">Понятно</button>
+    </div>
+  </section>
+
+</div>
+<script src="script.js" defer></script>
+</body>
+</html>
